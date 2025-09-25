@@ -25,6 +25,10 @@ class PuzzleDragonGame {
         this.draggedDrop = null;
         this.comboCount = 0;
         this.audioContext = null;
+        this.dragPath = [];
+        this.currentDragPosition = null;
+        this.isAnimating = false;
+        this.animationQueue = [];
 
         this.initializeGame();
         this.bindEvents();
@@ -41,7 +45,7 @@ class PuzzleDragonGame {
         try {
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
         } catch (e) {
-            console.log('Web Audio API not supported');
+            console.log('Web Audio APIがサポートされていません');
         }
     }
 
@@ -172,8 +176,37 @@ class PuzzleDragonGame {
                 dropElement.textContent = this.dropSymbols[this.board[row][col]];
                 dropElement.dataset.row = row;
                 dropElement.dataset.col = col;
+
+                // ドラッグ中の場合、現在ドラッグしているドロップにスタイルを適用
+                if (this.isDragging && this.currentDragPosition &&
+                    this.currentDragPosition.row === row && this.currentDragPosition.col === col) {
+                    dropElement.classList.add('dragging');
+                    dropElement.style.position = 'relative';
+                    dropElement.style.zIndex = '1000';
+                }
+
+                // すべてのドロップに相対位置を設定（移動効果のため）
+                dropElement.style.position = 'relative';
+
+                // アニメーション中でなく、ドラッグ中でもない場合のみトランジションを適用
+                if (!this.isAnimating && !this.isDragging) {
+                    dropElement.style.transition = 'all 0.2s ease';
+                } else {
+                    dropElement.style.transition = 'none';
+                }
+
                 this.gameBoard.appendChild(dropElement);
             }
+        }
+
+        // ドラッグが終了し、アニメーションも終了したら通常の状態に戻す
+        if (!this.isDragging && !this.isAnimating) {
+            const allDrops = document.querySelectorAll('.drop');
+            allDrops.forEach(drop => {
+                if (!drop.classList.contains('swapping') && !drop.classList.contains('swap-target')) {
+                    drop.style.transform = '';
+                }
+            });
         }
     }
 
@@ -255,9 +288,14 @@ class PuzzleDragonGame {
             col: parseInt(dropElement.dataset.col),
             originalX: event.clientX,
             originalY: event.clientY,
+            originalRow: parseInt(dropElement.dataset.row),
+            originalCol: parseInt(dropElement.dataset.col),
             offsetX: 0,
             offsetY: 0
         };
+
+        this.dragPath = [];
+        this.currentDragPosition = { row: this.draggedDrop.row, col: this.draggedDrop.col };
 
         dropElement.classList.add('dragging');
         dropElement.style.position = 'relative';
@@ -271,31 +309,194 @@ class PuzzleDragonGame {
         const deltaX = event.clientX - this.draggedDrop.originalX;
         const deltaY = event.clientY - this.draggedDrop.originalY;
 
-        this.draggedDrop.element.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
+        // ドラッグ位置に基づいて新しい位置を計算
+        const newPosition = this.getGridPositionFromMouse(event.clientX, event.clientY);
+        if (newPosition && this.isValidPosition(newPosition.row, newPosition.col)) {
+            this.handleDragMovement(newPosition);
+        }
+
+        // すべてのドロップ要素を取得
+        const allDrops = document.querySelectorAll('.drop');
+
+        // ドラッグ中のドロップに視覚的な移動を適用
+        const currentDragElement = document.querySelector(`[data-row="${this.currentDragPosition.row}"][data-col="${this.currentDragPosition.col}"]`);
+        if (currentDragElement) {
+            currentDragElement.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
+        }
+
+        // 他のドロップも相対的に動かす（パズドラ風の表現）
+        allDrops.forEach(drop => {
+            const dropRow = parseInt(drop.dataset.row);
+            const dropCol = parseInt(drop.dataset.col);
+
+            // ドラッグ中のドロップ以外に微妙な動きを与える
+            if (dropRow !== this.currentDragPosition.row || dropCol !== this.currentDragPosition.col) {
+                const distance = Math.abs(dropRow - this.currentDragPosition.row) + Math.abs(dropCol - this.currentDragPosition.col);
+                const influence = Math.max(0, (3 - distance) / 3); // 距離に応じて影響度を計算
+                const moveX = deltaX * influence * 0.1; // 微妙な移動量
+                const moveY = deltaY * influence * 0.1;
+                drop.style.transform = `translate(${moveX}px, ${moveY}px)`;
+            }
+        });
     }
 
     endDrag(event) {
         if (!this.draggedDrop) return;
 
-        const targetElement = document.elementFromPoint(event.clientX, event.clientY);
-        const targetDrop = targetElement ? targetElement.closest('.drop') : null;
+        // アニメーション完了を待ってから処理を実行
+        const finalizeDrag = () => {
+            // ドラッグパスが存在する場合は手数を消費
+            if (this.dragPath.length > 0) {
+                this.moves--;
+                this.comboCount = 0;
+                this.updateUI();
+                this.processMatches();
+                this.checkGameOver();
+            }
 
-        if (targetDrop && targetDrop !== this.draggedDrop.element) {
-            const targetRow = parseInt(targetDrop.dataset.row);
-            const targetCol = parseInt(targetDrop.dataset.col);
+            // ドラッグ状態をリセット
+            this.isDragging = false;
+            this.draggedDrop = null;
+            this.dragPath = [];
+            this.currentDragPosition = null;
+            this.animationQueue = [];
 
-            this.moveDropToPosition(this.draggedDrop.row, this.draggedDrop.col, targetRow, targetCol);
+            // すべてのドロップの変形をリセット
+            const allDrops = document.querySelectorAll('.drop');
+            allDrops.forEach(drop => {
+                drop.style.transform = '';
+                drop.style.transition = 'all 0.2s ease';
+                drop.classList.remove('swapping', 'swap-target');
+            });
+
+            // ボードを再描画してドラッグ状態をクリア
+            this.renderBoard();
+        };
+
+        // アニメーション中の場合は完了を待つ
+        if (this.isAnimating) {
+            const checkAnimation = () => {
+                if (!this.isAnimating && this.animationQueue.length === 0) {
+                    finalizeDrag();
+                } else {
+                    setTimeout(checkAnimation, 50);
+                }
+            };
+            checkAnimation();
+        } else {
+            finalizeDrag();
+        }
+    }
+
+    getGridPositionFromMouse(clientX, clientY) {
+        const rect = this.gameBoard.getBoundingClientRect();
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+
+        const dropSize = rect.width / this.cols;
+        const col = Math.floor(x / dropSize);
+        const row = Math.floor(y / dropSize);
+
+        return { row, col };
+    }
+
+    isValidPosition(row, col) {
+        return row >= 0 && row < this.rows && col >= 0 && col < this.cols;
+    }
+
+    isAdjacentPosition(pos1, pos2) {
+        const rowDiff = Math.abs(pos1.row - pos2.row);
+        const colDiff = Math.abs(pos1.col - pos2.col);
+        return (rowDiff === 1 && colDiff === 0) || (rowDiff === 0 && colDiff === 1);
+    }
+
+    handleDragMovement(newPosition) {
+        // 現在位置と同じ場合は何もしない
+        if (this.currentDragPosition.row === newPosition.row &&
+            this.currentDragPosition.col === newPosition.col) {
+            return;
         }
 
-        // ドラッグ状態をリセット
-        this.draggedDrop.element.classList.remove('dragging');
-        this.draggedDrop.element.style.position = '';
-        this.draggedDrop.element.style.transform = '';
-        this.draggedDrop.element.style.zIndex = '';
-        this.draggedDrop.element.style.pointerEvents = '';
+        // 隣接する位置のみ移動可能
+        if (!this.isAdjacentPosition(this.currentDragPosition, newPosition)) {
+            return;
+        }
 
-        this.isDragging = false;
-        this.draggedDrop = null;
+        // アニメーション中の場合はキューに追加
+        if (this.isAnimating) {
+            this.animationQueue.push({
+                from: { ...this.currentDragPosition },
+                to: { ...newPosition }
+            });
+            return;
+        }
+
+        // アニメーション付きで移動を実行
+        this.animateSwap(this.currentDragPosition, newPosition);
+    }
+
+    swapDropsInPath(fromPos, toPos) {
+        const temp = this.board[fromPos.row][fromPos.col];
+        this.board[fromPos.row][fromPos.col] = this.board[toPos.row][toPos.col];
+        this.board[toPos.row][toPos.col] = temp;
+    }
+
+    animateSwap(fromPos, toPos) {
+        this.isAnimating = true;
+
+        // 寸法を計算
+        const rect = this.gameBoard.getBoundingClientRect();
+        const dropWidth = rect.width / this.cols;
+        const dropHeight = rect.height / this.rows;
+
+        // 移動方向を計算
+        const deltaRow = toPos.row - fromPos.row;
+        const deltaCol = toPos.col - fromPos.col;
+        const moveX = deltaCol * dropWidth;
+        const moveY = deltaRow * dropHeight;
+
+        // DOM要素を取得
+        const fromElement = document.querySelector(`[data-row="${fromPos.row}"][data-col="${fromPos.col}"]`);
+        const toElement = document.querySelector(`[data-row="${toPos.row}"][data-col="${toPos.col}"]`);
+
+        if (fromElement && toElement) {
+            // アニメーションクラスを追加
+            fromElement.classList.add('swapping');
+            toElement.classList.add('swap-target');
+
+            // 移動アニメーションを適用
+            fromElement.style.transform = `translate(${moveX}px, ${moveY}px)`;
+            toElement.style.transform = `translate(${-moveX}px, ${-moveY}px)`;
+
+            // アニメーション完了後の処理
+            setTimeout(() => {
+                // データを更新
+                this.swapDropsInPath(fromPos, toPos);
+                this.dragPath.push({
+                    from: { ...this.currentDragPosition },
+                    to: { ...toPos }
+                });
+                this.currentDragPosition = toPos;
+
+                // アニメーションをリセット
+                fromElement.classList.remove('swapping');
+                toElement.classList.remove('swap-target');
+                fromElement.style.transform = '';
+                toElement.style.transform = '';
+
+                // ボードを再描画
+                this.renderBoard();
+
+                // アニメーション終了
+                this.isAnimating = false;
+
+                // キューに残っているアニメーションを実行
+                if (this.animationQueue.length > 0) {
+                    const nextMove = this.animationQueue.shift();
+                    this.animateSwap(nextMove.from, nextMove.to);
+                }
+            }, 200); // CSSアニメーションの時間と同期
+        }
     }
 
     moveDropToPosition(sourceRow, sourceCol, targetRow, targetCol) {

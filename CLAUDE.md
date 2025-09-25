@@ -11,6 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `index.html` - メインのHTMLファイル、ゲームのUI構造
 - `style.css` - CSSスタイルシート、ゲームの見た目とアニメーション
 - `script.js` - メインのゲームロジック、PuzzleDragonGameクラス
+- `CHANGELOG.md` - プロジェクトの変更履歴
 
 ## ゲーム機能
 
@@ -21,38 +22,66 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - スコアシステムと残り手数管理
 - 重力システムとドロップ補充
 
-### ゲームプレイ
-- クリックでドロップを選択し、隣接するドロップとスワップ
-- マッチするスワップのみ有効（無効な場合は元に戻る）
-- 連鎖システム（マッチ後に新しいマッチが発生すると自動で継続）
-- 手数制限（30手）でゲームオーバー
+### 高度なゲームプレイ機能
+- **パズドラ風ドラッグシステム**: ドロップをドラッグして経路上の他のドロップを移動
+- **リアルタイム同期移動**: ドラッグ中に隣接ドロップが即座に連動
+- **スムーズアニメーション**: ドロップ入れ替わり時の滑らかな移動効果
+- **連鎖システム**: マッチ後に新しいマッチが発生すると自動で継続
+- **コンボシステム**: 連続マッチでボーナススコア獲得
+- **手数制限**: 30手でゲームオーバー
+
+### 操作システム
+- **ドラッグ操作**: マウス/タッチでドロップをドラッグ
+- **隣接移動**: 隣接するマスにのみ移動可能
+- **経路移動**: ドラッグした経路上のドロップが順次移動
+- **視覚フィードバック**: ドラッグ中のドロップ強調表示
 
 ## コードアーキテクチャ
 
 ### PuzzleDragonGameクラス
-- `constructor()` - ゲーム初期化
+- `constructor()` - ゲーム初期化とドラッグシステム設定
 - `createBoard()` - ボード生成とマッチ回避
-- `renderBoard()` - DOM更新
+- `renderBoard()` - DOM更新とアニメーション状態管理
 - `findMatches()` - マッチ検出（縦横両方向）
 - `processMatches()` - マッチ処理と連鎖管理
 - `applyGravity()` - 重力適用
 - `fillEmptySpaces()` - 空白補充
 
+### ドラッグシステム
+- `startDrag()` - ドラッグ開始処理
+- `updateDrag()` - ドラッグ中の位置更新と隣接ドロップ連動
+- `endDrag()` - ドラッグ終了とアニメーション完了待ち
+- `handleDragMovement()` - 移動処理とアニメーション管理
+- `animateSwap()` - スムーズなドロップ入れ替わりアニメーション
+- `getGridPositionFromMouse()` - マウス座標をグリッド位置に変換
+
+### アニメーションシステム
+- `isAnimating` - アニメーション状態フラグ
+- `animationQueue` - 連続操作時のキューシステム
+- CSS3アニメーション連携
+
 ### イベントハンドリング
-- クリック操作によるドロップ選択とスワップ
+- マウス/タッチドラッグ操作
 - リセット・リスタートボタン機能
+- アニメーション完了イベント
 
 ## 開発時の注意点
 
 ### CSS変更時
 - ドロップタイプのクラス名: `.fire`, `.water`, `.wood`, `.light`, `.dark`, `.heart`
-- アニメーションクラス: `.drop-match`, `.drop-fall`
-- 状態クラス: `.selected`
+- アニメーションクラス: `.drop-match`, `.drop-fall`, `.swapping`, `.swap-target`
+- 状態クラス: `.selected`, `.dragging`
 
 ### JavaScript変更時
 - `dropTypes`配列とドロップタイプの整合性を保つ
 - `dropSymbols`オブジェクトで各ドロップの絵文字を管理
 - グリッドサイズ変更は`rows`と`cols`プロパティを調整
+- アニメーション時間の同期に注意（CSS: 0.2s, JS: 200ms）
+
+### アニメーションシステム
+- アニメーション中は`isAnimating`フラグで制御
+- 連続操作時は`animationQueue`でキュー管理
+- DOM操作とアニメーションタイミングの調整が重要
 
 ## 実行方法
 
